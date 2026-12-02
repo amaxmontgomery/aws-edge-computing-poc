@@ -6,6 +6,7 @@ import argparse
 import subprocess
 from datetime import datetime, timezone
 
+from .aggregator import ObservationAggregator
 from .models import Observation
 
 
@@ -15,26 +16,24 @@ def build_tshark_command(monitor_interface: str) -> list[str]:
     """
 
     return [
-        # Program to start.
         "tshark",
 
-        # -l -> line-buffered output so Python receives observations immediately.
+        # Line-buffered output so Python receives observations immediately.
         "-l",
 
-        # -i -> network interface TShark captures from.
+        # Network interface TShark captures from.
         "-i",
         monitor_interface,
 
-        # -Y -> applies a TShark display filter.
-        # wlan.sa -> only use frames containing a WLAN source address.
+        # Only use frames containing a WLAN source address.
         "-Y",
         "wlan.sa",
 
-        # -T fields -> output only the specifically requested packet fields.
+        # Output only the requested packet fields.
         "-T",
         "fields",
 
-        # -E occurrence=f -> use the first value if a field occurs multiple times.
+        # Use the first value if a field occurs multiple times.
         "-E",
         "occurrence=f",
 
@@ -76,18 +75,18 @@ def parse_tshark_line(
 
     timestamp_text, mac, rssi_text, frequency_text = fields
 
-    # Timestamp and MAC are required for an observation.
+    # Timestamp and MAC are required.
     if not timestamp_text or not mac:
         return None
 
     try:
-        # TShark gives frame.time_epoch as Unix time.
+        # Convert TShark epoch time into UTC.
         observed_at = datetime.fromtimestamp(
             float(timestamp_text),
             tz=timezone.utc,
         )
 
-        # RSSI or frequency may occasionally be missing.
+        # RSSI and frequency may occasionally be missing.
         rssi_dbm = int(rssi_text) if rssi_text else None
 
         frequency_mhz = (
@@ -119,7 +118,6 @@ def stream_observations(
 
     command = build_tshark_command(monitor_interface)
 
-    # Start TShark and read its standard output one line at a time.
     process = subprocess.Popen(
         command,
         stdout=subprocess.PIPE,
@@ -141,14 +139,14 @@ def stream_observations(
                 yield observation
 
     finally:
-        # Stop TShark when the Python collector exits.
+        # Stop TShark when the collector exits.
         process.terminate()
         process.wait()
 
 
 def main() -> None:
     """
-    Run the TShark collector from the command line.
+    Run the TShark collector and aggregate live observations.
     """
 
     parser = argparse.ArgumentParser(
@@ -169,12 +167,22 @@ def main() -> None:
 
     args = parser.parse_args()
 
+    # A MAC must go more than 300 seconds without being observed
+    # before another observation counts as a new session.
+    aggregator = ObservationAggregator(
+        session_gap_seconds=300
+    )
+
     try:
         for observation in stream_observations(
             scanner_id=args.scanner_id,
             monitor_interface=args.interface,
         ):
-            print(observation)
+            # Add each live frame to its MAC's aggregate.
+            aggregate = aggregator.add(observation)
+
+            # Print the updated aggregate for live verification.
+            print(aggregate)
 
     except KeyboardInterrupt:
         print("\nCollector stopped.")
