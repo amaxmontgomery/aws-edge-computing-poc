@@ -197,7 +197,20 @@ class ObservationAggregator:
             tuple[str, str],
             ObservationAggregate,
         ] = {}
+    def restore(
+        self,
+        aggregate: ObservationAggregate,
+    ) -> None:
+        """
+        Restore a previously saved aggregate into memory.
+        """
 
+        key = (
+            aggregate.scanner_id,
+            aggregate.observed_mac,
+        )
+
+        self._aggregates[key] = aggregate
     def add(
         self,
         observation: Observation,

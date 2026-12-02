@@ -7,8 +7,8 @@ import subprocess
 from datetime import datetime, timezone
 
 from .aggregator import ObservationAggregator
+from .database import ObservationDatabase
 from .models import Observation
-
 
 def build_tshark_command(monitor_interface: str) -> list[str]:
     """
@@ -172,7 +172,13 @@ def main() -> None:
     aggregator = ObservationAggregator(
         session_gap_seconds=300
     )
+    database = ObservationDatabase(
+        "wireless_observations.db"
+    )
 
+    # Restore aggregate state saved during previous runs.
+    for saved_aggregate in database.load_all():
+        aggregator.restore(saved_aggregate)
     try:
         for observation in stream_observations(
             scanner_id=args.scanner_id,
@@ -180,13 +186,15 @@ def main() -> None:
         ):
             # Add each live frame to its MAC's aggregate.
             aggregate = aggregator.add(observation)
-
+            # Save the updated aggregate to SQLite.
+            database.save(aggregate)
             # Print the updated aggregate for live verification.
             print(aggregate)
 
     except KeyboardInterrupt:
         print("\nCollector stopped.")
-
+    finally:
+        database.close()
 
 if __name__ == "__main__":
     main()
